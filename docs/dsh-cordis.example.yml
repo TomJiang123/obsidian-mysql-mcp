@@ -1,0 +1,20 @@
+- insert:
+    - id: mcp-obsidian-mysql
+      name: '@deepseek-ai/dsh-mcp-client'
+      config:
+        serverName: obsidian_mysql
+        transport: stdio
+        command: 'C:/Users/32172/anaconda3/python.exe'
+        args:
+          - -Xutf8
+          - '-m'
+          - obsidian_mysql_mcp.mcp_server
+        env:
+          PYTHONUTF8: '1'
+          PYTHONIOENCODING: 'utf-8'
+          PYTHONUNBUFFERED: '1'
+          PYTHONPATH: 'C:/Toms_computer/codex/obsidian-mysql-mcp/src'
+          OBSIDIAN_VAULT_PATH: 'C:/Toms_computer/obsidian'
+          # Set OBSIDIAN_MYSQL_PASSWORD before starting DSH.
+        toolCallTimeoutMs: 30000
+        failOnStartupError: false

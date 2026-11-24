@@ -1,0 +1,18 @@
+[mysql]
+host = "127.0.0.1"
+port = 3306
+user = "root"
+database = "obsidian_mysql_mcp"
+
+# The password is intentionally not stored here.
+# Set OBSIDIAN_MYSQL_PASSWORD or enter it in the GUI.
+
+[obsidian]
+vault_path = "C:\\Toms_computer\\obsidian"
+
+[mcp]
+# stdio is used when Codex or DSH launches the server itself.
+# The GUI starts streamable-http on the local port below.
+transport = "stdio"
+host = "127.0.0.1"
+port = 8765

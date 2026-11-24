@@ -1,0 +1,33 @@
+[build-system]
+requires = ["setuptools>=69"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "obsidian-mysql-mcp"
+version = "0.1.0"
+description = "Obsidian-first knowledge index with a MySQL-backed MCP interface"
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "MIT" }
+dependencies = [
+  "mcp>=2.3,<3",
+  "PyMySQL>=1.1,<2",
+  "PyYAML>=6,<7",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8,<10"]
+build = ["pyinstaller>=6,<7"]
+
+[project.scripts]
+obsidian-mysql-mcp = "obsidian_mysql_mcp.cli:main"
+obsidian-mysql-mcp-gui = "obsidian_mysql_mcp.gui:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+obsidian_mysql_mcp = ["schema.sql"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

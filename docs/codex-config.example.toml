@@ -1,0 +1,13 @@
+[mcp_servers.obsidian_mysql]
+command = "C:/Users/32172/anaconda3/python.exe"
+args = ["-m", "obsidian_mysql_mcp.mcp_server"]
+cwd = "C:/Toms_computer/codex/obsidian-mysql-mcp"
+env_vars = [
+  "OBSIDIAN_MYSQL_PASSWORD",
+  "OBSIDIAN_VAULT_PATH",
+  "OBSIDIAN_MYSQL_HOST",
+  "OBSIDIAN_MYSQL_PORT",
+  "OBSIDIAN_MYSQL_USER",
+  "OBSIDIAN_MYSQL_DATABASE",
+]
+startup_timeout_sec = 30.0

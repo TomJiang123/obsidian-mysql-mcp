@@ -1,0 +1,11 @@
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.venv/
+build/
+dist/
+*.spec
+config.local.toml
+*.log
+mcp-server.log
+*.egg-info/

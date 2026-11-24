@@ -1,0 +1,117 @@
+# obsidian-mysql-mcp
+
+Obsidian remains the editable source of Markdown. MySQL stores a searchable
+index, document revisions, sync changes, and write audit records. Codex and
+DSH connect to the same stdio MCP server.
+
+This is the A stage of an A -> C plan. Writes from MCP are restricted to
+`inbox/`; ordinary notes under `wiki/`, `raw/`, and `我/` remain Obsidian-owned.
+
+## Requirements
+
+- Python 3.10+
+- A MySQL 8 server and an account allowed to create the configured database
+- An Obsidian vault containing Markdown files
+
+The MySQL password is read only from `OBSIDIAN_MYSQL_PASSWORD`. It is not written
+to `config.local.toml` or committed to Git.
+
+## Install
+
+```powershell
+cd C:\Toms_computer\codex\obsidian-mysql-mcp
+python -m pip install -e ".[dev]"
+```
+
+## Configure
+
+Create `config.local.toml` from `config.example.toml`, or launch the GUI:
+
+```powershell
+$env:PYTHONPATH = "src"
+python -m obsidian_mysql_mcp.gui
+```
+
+Enter the MySQL password in the GUI. It stays in the current process. The GUI
+can test the connection, save non-secret settings, scan the vault, and show
+status.
+
+## Index
+
+```powershell
+$env:PYTHONPATH = "src"
+$env:OBSIDIAN_MYSQL_PASSWORD = "<your password>"
+python -m obsidian_mysql_mcp index --full
+python -m obsidian_mysql_mcp status
+python -m obsidian_mysql_mcp search "matrix"
+```
+
+## MCP
+
+Start the stdio server:
+
+```powershell
+$env:PYTHONPATH = "src"
+$env:OBSIDIAN_MYSQL_PASSWORD = "<your password>"
+python -m obsidian_mysql_mcp.mcp_server
+```
+
+The GUI starts the optional local HTTP transport at
+`http://127.0.0.1:8765/mcp`. It binds to loopback only. Keep stdio for clients
+that launch the MCP process themselves.
+
+Exposed tools:
+
+- `obsidian_search(query, limit)`
+- `obsidian_read(path, max_chars)`
+- `obsidian_status()`
+- `obsidian_append(filename, content, title)`
+
+Client examples are in [docs/codex-config.example.toml](docs/codex-config.example.toml)
+and [docs/dsh-cordis.example.yml](docs/dsh-cordis.example.yml). Keep the real
+password in the private client profile or environment, never in source control.
+For Codex, add the password to the environment that launches the MCP process.
+For DSH, export `OBSIDIAN_MYSQL_PASSWORD` before starting DSH, or store it in a
+private DSH profile outside this repository.
+
+The append tool accepts vault-relative names but always stores the result under
+`inbox/`. Path traversal is rejected.
+
+## Test
+
+```powershell
+$env:PYTHONPATH = "src"
+python -m pytest -q
+```
+
+## Windows EXE
+
+Install the build extra and run the local build script:
+
+```powershell
+python -m pip install -e ".[build]"
+.\build.ps1
+```
+
+The GUI executable is written to
+`dist\ObsidianMySQLMCP\ObsidianMySQLMCP.exe`. It is a management panel: it
+configures the vault and MySQL, scans the index, and starts a loopback MCP HTTP
+service. Codex/DSH can alternatively launch the Python module over stdio.
+
+The generated executable is a local build artifact and is not committed.
+When the panel starts the MCP child, its output is written next to the
+executable as `mcp-server.log`.
+
+The scanner and indexer tests use `MemoryRepository`; a live MySQL check needs a
+valid local account.
+
+## Data model
+
+- `documents`: current searchable Markdown and stable document IDs
+- `sync_changes`: create, update, rename, and delete events
+- `write_audit`: records writes made through MCP
+- `app_meta`: persisted scan status
+
+The schema already contains `revision`, `content_hash`, `writer_owner`,
+`deleted_at`, and `sync_changes` so the later bidirectional-sync stage does not
+need to recreate the identity model.
