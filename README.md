@@ -77,6 +77,23 @@ private DSH profile outside this repository.
 The append tool accepts vault-relative names but always stores the result under
 `inbox/`. Path traversal is rejected.
 
+## Bidirectional sync
+
+C-stage sync lives behind an explicit CLI command:
+
+```powershell
+$env:PYTHONPATH = "src"
+$env:OBSIDIAN_MYSQL_PASSWORD = "<your password>"
+python -m obsidian_mysql_mcp sync
+python -m obsidian_mysql_mcp sync --apply
+```
+
+The first command is a dry run. `--apply` permits the authorized sync engine to
+publish MySQL changes to Markdown, but the MCP server itself remains
+`inbox/`-only. Divergent edits, ambiguous renames, and deletes that require a
+manual decision create rows in `sync_conflicts` and change neither content
+source.
+
 ## Test
 
 ```powershell
@@ -111,7 +128,9 @@ valid local account.
 - `sync_changes`: create, update, rename, and delete events
 - `write_audit`: records writes made through MCP
 - `app_meta`: persisted scan status
+- `sync_baselines`: common content hash and path after a completed sync
+- `sync_conflicts`: unresolved sync decisions
+- `sync_apply_journal`: interrupted Markdown replacement recovery records
 
 The schema already contains `revision`, `content_hash`, `writer_owner`,
-`deleted_at`, and `sync_changes` so the later bidirectional-sync stage does not
-need to recreate the identity model.
+`deleted_at`, and `sync_changes`; C-stage sync adds the three tables above.

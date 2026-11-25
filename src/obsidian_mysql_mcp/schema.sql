@@ -45,3 +45,34 @@ CREATE TABLE IF NOT EXISTS write_audit (
   created_at DATETIME(6) NOT NULL,
   KEY idx_write_audit_document (document_id, id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS sync_baselines (
+  document_id CHAR(64) PRIMARY KEY,
+  base_hash CHAR(64) NOT NULL,
+  base_path VARCHAR(700) NOT NULL,
+  updated_at DATETIME(6) NOT NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS sync_conflicts (
+  id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+  document_id CHAR(64) NOT NULL,
+  kind VARCHAR(32) NOT NULL,
+  local_hash CHAR(64) NULL,
+  remote_hash CHAR(64) NULL,
+  base_hash CHAR(64) NOT NULL,
+  created_at DATETIME(6) NOT NULL,
+  resolved_at DATETIME(6) NULL,
+  KEY idx_sync_conflicts_unresolved (resolved_at, document_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS sync_apply_journal (
+  id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+  conflict_id BIGINT UNSIGNED NULL,
+  target_path VARCHAR(700) NOT NULL,
+  expected_before_hash CHAR(64) NOT NULL,
+  replacement_hash CHAR(64) NOT NULL,
+  status VARCHAR(32) NOT NULL,
+  created_at DATETIME(6) NOT NULL,
+  completed_at DATETIME(6) NULL,
+  KEY idx_sync_apply_journal_open (status, id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;

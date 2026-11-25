@@ -66,3 +66,28 @@ class ScanResult:
             "skipped": self.skipped,
             "duration_ms": self.duration_ms,
         }
+
+
+@dataclass(frozen=True)
+class SyncBaseline:
+    document_id: str
+    base_hash: str
+    base_path: str
+
+
+@dataclass(frozen=True)
+class SyncAction:
+    kind: str
+    document_id: str
+    base_hash: str
+    local_hash: str | None
+    remote_hash: str | None
+    source_path: str
+    target_path: str
+    body: str | None = None
+    before_hash: str | None = None
+
+
+@dataclass(frozen=True)
+class SyncPlan:
+    actions: list[SyncAction]

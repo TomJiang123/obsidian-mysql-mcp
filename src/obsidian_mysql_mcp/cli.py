@@ -6,6 +6,7 @@ import json
 from .config import Config
 from .mcp_server import create_server
 from .service import KnowledgeService
+from .sync import SyncEngine
 
 
 def _config(args) -> Config:
@@ -38,6 +39,8 @@ def main() -> None:
         elif name == "read":
             command.add_argument("path")
             command.add_argument("--max-chars", type=int, default=20000)
+    sync = sub.add_parser("sync")
+    sync.add_argument("--apply", action="store_true")
     args = parser.parse_args()
     config = _config(args)
     service = KnowledgeService.from_config(config)
@@ -51,6 +54,15 @@ def main() -> None:
         service.repository.ensure_schema()
         result = service.repository.status()
         result["vault_path"] = config.vault_path
+    elif args.command == "sync":
+        service.repository.ensure_database()
+        service.repository.ensure_schema()
+        engine = SyncEngine(service.repository, config.vault_path)
+        plan = engine.plan()
+        result = {
+            "actions": [action.__dict__ for action in plan.actions],
+            "applied": engine.apply(plan) if args.apply else [],
+        }
     elif args.command == "search":
         service.repository.ensure_database()
         service.repository.ensure_schema()

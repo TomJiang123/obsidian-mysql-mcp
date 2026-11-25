@@ -6,7 +6,7 @@ from pathlib import Path
 import pymysql
 from pymysql.cursors import DictCursor
 
-from .models import Change, Note, ScanResult
+from .models import Change, Note, SyncBaseline
 
 
 class DocumentRepository:
@@ -36,6 +36,48 @@ class DocumentRepository:
     def record_write(self, note: Note, target_path: str, writer_owner: str):
         raise NotImplementedError
 
+    def record_tombstone(self, document_id: str, source_uri: str, content_hash: str):
+        raise NotImplementedError
+
+    def clear_deleted(self, document_id: str):
+        raise NotImplementedError
+
+    def set_baseline(self, document_id: str, base_hash: str, base_path: str):
+        raise NotImplementedError
+
+    def get_baseline(self, document_id: str):
+        raise NotImplementedError
+
+    def all_baselines(self) -> list[SyncBaseline]:
+        raise NotImplementedError
+
+    def get_journal(self, journal_id: int) -> dict:
+        raise NotImplementedError
+
+    def has_incomplete_journal(self) -> bool:
+        raise NotImplementedError
+
+    def add_conflict(self, *args, **kwargs):
+        raise NotImplementedError
+
+    def unresolved_conflicts(self) -> list[dict]:
+        raise NotImplementedError
+
+    def add_journal(self, *args, **kwargs):
+        raise NotImplementedError
+
+    def complete_journal(self, journal_id: int):
+        raise NotImplementedError
+
+    def commit_sync(self, *args, **kwargs):
+        raise NotImplementedError
+
+    def update_sync_document(self, *args, **kwargs):
+        raise NotImplementedError
+
+    def delete_sync_document(self, *args, **kwargs):
+        raise NotImplementedError
+
 
 class MemoryRepository(DocumentRepository):
     """Fast reference implementation used by tests and dry runs."""
@@ -44,6 +86,9 @@ class MemoryRepository(DocumentRepository):
         self.notes: dict[str, Note] = {}
         self.changes: list[Change] = []
         self.audits: list[dict] = []
+        self.baselines: dict[str, SyncBaseline] = {}
+        self.conflicts: list[dict] = []
+        self.journal: list[dict] = []
         self.last_scan = None
 
     def find_by_id(self, document_id: str):
@@ -90,6 +135,21 @@ class MemoryRepository(DocumentRepository):
             )
         return note is not None
 
+    def record_tombstone(self, document_id: str, source_uri: str, content_hash: str):
+        if not any(
+            change.document_id == document_id
+            and change.change_type == "delete"
+            and change.old_path == source_uri
+            for change in self.changes
+        ):
+            self.changes.append(
+                Change.now(document_id, "delete", source_uri, None, content_hash)
+            )
+
+    def clear_deleted(self, document_id: str):
+        # Memory notes are removed on delete; restoring the note happens in upsert.
+        return None
+
     def search(self, query: str, limit: int = 10) -> list[dict]:
         needle = query.casefold().strip()
         if not needle:
@@ -133,6 +193,138 @@ class MemoryRepository(DocumentRepository):
                 "content_hash": note.content_hash,
             }
         )
+
+    def set_baseline(self, document_id: str, base_hash: str, base_path: str):
+        self.baselines[document_id] = SyncBaseline(document_id, base_hash, base_path)
+
+    def get_baseline(self, document_id: str) -> SyncBaseline | None:
+        return self.baselines.get(document_id)
+
+    def all_baselines(self) -> list[SyncBaseline]:
+        return list(self.baselines.values())
+
+    def get_journal(self, journal_id: int) -> dict:
+        return next(row for row in self.journal if row["id"] == journal_id)
+
+    def has_incomplete_journal(self) -> bool:
+        return any(row["status"] != "complete" for row in self.journal)
+
+    def add_conflict(
+        self,
+        document_id: str,
+        kind: str,
+        local_hash: str | None,
+        remote_hash: str | None,
+        base_hash: str,
+    ) -> int:
+        for row in self.conflicts:
+            if (
+                row["document_id"] == document_id
+                and row["kind"] == kind
+                and row["resolved_at"] is None
+            ):
+                return row["id"]
+        conflict_id = len(self.conflicts) + 1
+        self.conflicts.append(
+            {
+                "id": conflict_id,
+                "document_id": document_id,
+                "kind": kind,
+                "local_hash": local_hash,
+                "remote_hash": remote_hash,
+                "base_hash": base_hash,
+                "resolved_at": None,
+            }
+        )
+        return conflict_id
+
+    def unresolved_conflicts(self) -> list[dict]:
+        return [row for row in self.conflicts if row["resolved_at"] is None]
+
+    def add_journal(
+        self,
+        target_path: str,
+        expected_before_hash: str,
+        replacement_hash: str,
+        status: str,
+        conflict_id: int | None = None,
+    ) -> int:
+        if status == "mysql_commit_failed" and conflict_id is not None:
+            for row in self.journal:
+                if row["id"] == conflict_id:
+                    row["status"] = status
+                    return conflict_id
+        journal_id = len(self.journal) + 1
+        self.journal.append(
+            {
+                "id": journal_id,
+                "conflict_id": conflict_id,
+                "target_path": target_path,
+                "expected_before_hash": expected_before_hash,
+                "replacement_hash": replacement_hash,
+                "status": status,
+            }
+        )
+        return journal_id
+
+    def commit_sync(
+        self,
+        note: Note | None,
+        change_type: str,
+        document_id: str,
+        base_hash: str,
+        base_path: str,
+        *,
+        old_path: str | None = None,
+        audit: bool = False,
+        journal_id: int | None = None,
+    ):
+        if note is not None:
+            self.upsert(note, change_type, old_path)
+        self.set_baseline(document_id, base_hash, base_path)
+        if audit and note is not None:
+            self.record_write(note, note.path, "sync")
+        if journal_id is not None:
+            self.complete_journal(journal_id)
+
+    def complete_journal(self, journal_id: int):
+        for row in self.journal:
+            if row["id"] == journal_id:
+                row["status"] = "complete"
+                return
+
+    def update_sync_document(
+        self,
+        note: Note,
+        change_type: str,
+        document_id: str,
+        base_hash: str,
+        base_path: str,
+        *,
+        old_path: str | None = None,
+        audit: bool = False,
+    ):
+        self.upsert(note, change_type, old_path)
+        self.set_baseline(document_id, base_hash, base_path)
+        if audit:
+            self.record_write(note, note.path, "sync")
+
+    def delete_sync_document(
+        self,
+        document_id: str,
+        source_uri: str,
+        base_hash: str,
+        *,
+        tombstone: bool,
+    ):
+        if not tombstone:
+            if self.find_by_id(document_id) is not None:
+                self.mark_deleted(document_id, source_uri)
+            self.set_baseline(document_id, base_hash, source_uri)
+            return
+        self.mark_deleted(document_id, source_uri)
+        self.record_tombstone(document_id, source_uri, base_hash)
+        self.set_baseline(document_id, base_hash, source_uri)
 
 
 def _excerpt(text: str, query: str, radius: int = 100) -> str:
@@ -308,6 +500,31 @@ class MySQLRepository(DocumentRepository):
             connection.commit()
         return bool(cursor.rowcount)
 
+    def record_tombstone(self, document_id: str, source_uri: str, content_hash: str):
+        with self.connect() as connection, connection.cursor() as cursor:
+            cursor.execute(
+                "SELECT 1 FROM sync_changes WHERE document_id=%s "
+                "AND change_type='delete' AND old_path=%s LIMIT 1",
+                (document_id, source_uri),
+            )
+            if cursor.fetchone() is None:
+                cursor.execute(
+                    "INSERT INTO sync_changes "
+                    "(document_id, change_type, old_path, new_path, content_hash, created_at) "
+                    "VALUES (%s, 'delete', %s, NULL, %s, UTC_TIMESTAMP(6))",
+                    (document_id, source_uri, content_hash),
+                )
+            connection.commit()
+
+    def clear_deleted(self, document_id: str):
+        with self.connect() as connection, connection.cursor() as cursor:
+            cursor.execute(
+                "UPDATE documents SET deleted_at=NULL, updated_at=UTC_TIMESTAMP(6) "
+                "WHERE document_id=%s",
+                (document_id,),
+            )
+            connection.commit()
+
     def search(self, query: str, limit: int = 10) -> list[dict]:
         limit = max(1, min(limit, 50))
         with self.connect() as connection, connection.cursor() as cursor:
@@ -369,6 +586,293 @@ class MySQLRepository(DocumentRepository):
                 (note.document_id, target_path, writer_owner, note.content_hash),
             )
             connection.commit()
+
+    def set_baseline(self, document_id: str, base_hash: str, base_path: str):
+        with self.connect() as connection, connection.cursor() as cursor:
+            cursor.execute(
+                "INSERT INTO sync_baselines "
+                "(document_id, base_hash, base_path, updated_at) "
+                "VALUES (%s, %s, %s, UTC_TIMESTAMP(6)) "
+                "ON DUPLICATE KEY UPDATE base_hash=VALUES(base_hash), "
+                "base_path=VALUES(base_path), updated_at=UTC_TIMESTAMP(6)",
+                (document_id, base_hash, base_path),
+            )
+            if base_hash == "0" * 64:
+                cursor.execute(
+                    "UPDATE documents SET deleted_at=COALESCE(deleted_at, UTC_TIMESTAMP(6)), "
+                    "updated_at=UTC_TIMESTAMP(6) WHERE document_id=%s",
+                    (document_id,),
+                )
+            connection.commit()
+
+    def get_baseline(self, document_id: str) -> SyncBaseline | None:
+        with self.connect() as connection, connection.cursor() as cursor:
+            cursor.execute(
+                "SELECT document_id, base_hash, base_path "
+                "FROM sync_baselines WHERE document_id=%s",
+                (document_id,),
+            )
+            row = cursor.fetchone()
+        return SyncBaseline(**row) if row else None
+
+    def all_baselines(self) -> list[SyncBaseline]:
+        with self.connect() as connection, connection.cursor() as cursor:
+            cursor.execute(
+                "SELECT document_id, base_hash, base_path "
+                "FROM sync_baselines ORDER BY document_id"
+            )
+            return [SyncBaseline(**row) for row in cursor.fetchall()]
+
+    def get_journal(self, journal_id: int) -> dict:
+        with self.connect() as connection, connection.cursor() as cursor:
+            cursor.execute(
+                "SELECT id, target_path, expected_before_hash, replacement_hash, "
+                "status FROM sync_apply_journal WHERE id=%s",
+                (journal_id,),
+            )
+            row = cursor.fetchone()
+        if row is None:
+            raise KeyError(journal_id)
+        return row
+
+    def has_incomplete_journal(self) -> bool:
+        with self.connect() as connection, connection.cursor() as cursor:
+            cursor.execute(
+                "SELECT 1 FROM sync_apply_journal "
+                "WHERE status<>'complete' LIMIT 1"
+            )
+            return cursor.fetchone() is not None
+
+    def add_conflict(
+        self,
+        document_id: str,
+        kind: str,
+        local_hash: str | None,
+        remote_hash: str | None,
+        base_hash: str,
+    ) -> int:
+        with self.connect() as connection, connection.cursor() as cursor:
+            cursor.execute(
+                "SELECT id FROM sync_conflicts WHERE document_id=%s "
+                "AND kind=%s AND resolved_at IS NULL LIMIT 1",
+                (document_id, kind),
+            )
+            existing = cursor.fetchone()
+            if existing:
+                return int(existing["id"])
+            cursor.execute(
+                "INSERT INTO sync_conflicts "
+                "(document_id, kind, local_hash, remote_hash, base_hash, created_at) "
+                "VALUES (%s, %s, %s, %s, %s, UTC_TIMESTAMP(6))",
+                (document_id, kind, local_hash, remote_hash, base_hash),
+            )
+            conflict_id = cursor.lastrowid
+            connection.commit()
+        return int(conflict_id)
+
+    def unresolved_conflicts(self) -> list[dict]:
+        with self.connect() as connection, connection.cursor() as cursor:
+            cursor.execute(
+                "SELECT * FROM sync_conflicts WHERE resolved_at IS NULL ORDER BY id"
+            )
+            return list(cursor.fetchall())
+
+    def add_journal(
+        self,
+        target_path: str,
+        expected_before_hash: str,
+        replacement_hash: str,
+        status: str,
+        conflict_id: int | None = None,
+    ) -> int:
+        with self.connect() as connection, connection.cursor() as cursor:
+            if status == "mysql_commit_failed" and conflict_id is not None:
+                cursor.execute(
+                    "UPDATE sync_apply_journal SET status=%s, completed_at=UTC_TIMESTAMP(6) "
+                    "WHERE id=%s",
+                    (status, conflict_id),
+                )
+                connection.commit()
+                return conflict_id
+            cursor.execute(
+                "INSERT INTO sync_apply_journal "
+                "(conflict_id, target_path, expected_before_hash, replacement_hash, status, created_at) "
+                "VALUES (%s, %s, %s, %s, %s, UTC_TIMESTAMP(6))",
+                (
+                    conflict_id, target_path, expected_before_hash,
+                    replacement_hash, status,
+                ),
+            )
+            journal_id = cursor.lastrowid
+            connection.commit()
+        return int(journal_id)
+
+    def complete_journal(self, journal_id: int):
+        with self.connect() as connection, connection.cursor() as cursor:
+            cursor.execute(
+                "UPDATE sync_apply_journal SET status='complete', "
+                "completed_at=UTC_TIMESTAMP(6) WHERE id=%s",
+                (journal_id,),
+            )
+            connection.commit()
+
+    def commit_sync(
+        self,
+        note: Note | None,
+        change_type: str,
+        document_id: str,
+        base_hash: str,
+        base_path: str,
+        *,
+        old_path: str | None = None,
+        audit: bool = False,
+        journal_id: int | None = None,
+    ):
+        with self.connect() as connection, connection.cursor() as cursor:
+            try:
+                if note is not None:
+                    self._upsert_with_cursor(cursor, note, change_type, old_path)
+                cursor.execute(
+                    "INSERT INTO sync_baselines "
+                    "(document_id, base_hash, base_path, updated_at) "
+                    "VALUES (%s, %s, %s, UTC_TIMESTAMP(6)) "
+                    "ON DUPLICATE KEY UPDATE base_hash=VALUES(base_hash), "
+                    "base_path=VALUES(base_path), updated_at=UTC_TIMESTAMP(6)",
+                    (document_id, base_hash, base_path),
+                )
+                if base_hash == "0" * 64:
+                    cursor.execute(
+                        "UPDATE documents SET deleted_at="
+                        "COALESCE(deleted_at, UTC_TIMESTAMP(6)), "
+                        "updated_at=UTC_TIMESTAMP(6) WHERE document_id=%s",
+                        (document_id,),
+                    )
+                if audit and note is not None:
+                    cursor.execute(
+                        "INSERT INTO write_audit "
+                        "(document_id, target_path, writer_owner, content_hash, created_at) "
+                        "VALUES (%s, %s, 'sync', %s, UTC_TIMESTAMP(6))",
+                        (note.document_id, note.path, note.content_hash),
+                    )
+                if journal_id is not None:
+                    cursor.execute(
+                        "UPDATE sync_apply_journal SET status='complete', "
+                        "completed_at=UTC_TIMESTAMP(6) WHERE id=%s",
+                        (journal_id,),
+                    )
+                connection.commit()
+            except Exception:
+                connection.rollback()
+                raise
+
+    def update_sync_document(
+        self,
+        note: Note,
+        change_type: str,
+        document_id: str,
+        base_hash: str,
+        base_path: str,
+        *,
+        old_path: str | None = None,
+        audit: bool = False,
+    ):
+        with self.connect() as connection, connection.cursor() as cursor:
+            try:
+                self._upsert_with_cursor(cursor, note, change_type, old_path)
+                cursor.execute(
+                    "INSERT INTO sync_baselines "
+                    "(document_id, base_hash, base_path, updated_at) "
+                    "VALUES (%s, %s, %s, UTC_TIMESTAMP(6)) "
+                    "ON DUPLICATE KEY UPDATE base_hash=VALUES(base_hash), "
+                    "base_path=VALUES(base_path), updated_at=UTC_TIMESTAMP(6)",
+                    (document_id, base_hash, base_path),
+                )
+                if audit:
+                    cursor.execute(
+                        "INSERT INTO write_audit "
+                        "(document_id, target_path, writer_owner, content_hash, created_at) "
+                        "VALUES (%s, %s, 'sync', %s, UTC_TIMESTAMP(6))",
+                        (note.document_id, note.path, note.content_hash),
+                    )
+                connection.commit()
+            except Exception:
+                connection.rollback()
+                raise
+
+    def delete_sync_document(
+        self,
+        document_id: str,
+        source_uri: str,
+        base_hash: str,
+        *,
+        tombstone: bool,
+    ):
+        with self.connect() as connection, connection.cursor() as cursor:
+            try:
+                cursor.execute(
+                    "UPDATE documents SET deleted_at="
+                    "COALESCE(deleted_at, UTC_TIMESTAMP(6)), updated_at=UTC_TIMESTAMP(6) "
+                    "WHERE document_id=%s",
+                    (document_id,),
+                )
+                cursor.execute(
+                    "INSERT INTO sync_baselines "
+                    "(document_id, base_hash, base_path, updated_at) "
+                    "VALUES (%s, %s, %s, UTC_TIMESTAMP(6)) "
+                    "ON DUPLICATE KEY UPDATE base_hash=VALUES(base_hash), "
+                    "base_path=VALUES(base_path), updated_at=UTC_TIMESTAMP(6)",
+                    (document_id, base_hash, source_uri),
+                )
+                cursor.execute(
+                    "SELECT 1 FROM sync_changes WHERE document_id=%s "
+                    "AND change_type='delete' AND old_path=%s LIMIT 1",
+                    (document_id, source_uri),
+                )
+                if tombstone and cursor.fetchone() is None:
+                    cursor.execute(
+                        "INSERT INTO sync_changes "
+                        "(document_id, change_type, old_path, new_path, content_hash, created_at) "
+                        "VALUES (%s, 'delete', %s, NULL, %s, UTC_TIMESTAMP(6))",
+                        (document_id, source_uri, base_hash),
+                    )
+                connection.commit()
+            except Exception:
+                connection.rollback()
+                raise
+
+    @staticmethod
+    def _upsert_with_cursor(cursor, note: Note, change_type: str, old_path):
+        if len(note.path) > 700:
+            raise ValueError("vault path exceeds the 700-character MySQL limit")
+        cursor.execute(
+            """
+            INSERT INTO documents (
+              document_id, source_type, source_uri, title, body, content_hash,
+              revision, writer_owner, size_bytes, modified_ns, created_at,
+              updated_at, deleted_at
+            ) VALUES (
+              %s, %s, %s, %s, %s, %s, 1, %s, %s, %s, UTC_TIMESTAMP(6),
+              UTC_TIMESTAMP(6), NULL
+            )
+            ON DUPLICATE KEY UPDATE
+              source_uri=VALUES(source_uri), title=VALUES(title),
+              body=VALUES(body), content_hash=VALUES(content_hash),
+              revision=revision + 1, writer_owner=VALUES(writer_owner),
+              size_bytes=VALUES(size_bytes), modified_ns=VALUES(modified_ns),
+              updated_at=UTC_TIMESTAMP(6), deleted_at=NULL
+            """,
+            (
+                note.document_id, note.source_type, note.path, note.title,
+                note.body, note.content_hash, note.writer_owner,
+                note.size_bytes, note.modified_ns,
+            ),
+        )
+        cursor.execute(
+            "INSERT INTO sync_changes "
+            "(document_id, change_type, old_path, new_path, content_hash, created_at) "
+            "VALUES (%s, %s, %s, %s, %s, UTC_TIMESTAMP(6))",
+            (note.document_id, change_type, old_path, note.path, note.content_hash),
+        )
 
 
 def _row_to_note(row: dict) -> Note:
