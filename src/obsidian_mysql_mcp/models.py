@@ -4,6 +4,9 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 
 
+TOMBSTONE_HASH = "0" * 64
+
+
 @dataclass(frozen=True)
 class Note:
     document_id: str

@@ -828,7 +828,7 @@ class MySQLRepository(DocumentRepository):
                     "AND change_type='delete' AND old_path=%s LIMIT 1",
                     (document_id, source_uri),
                 )
-                if tombstone and cursor.fetchone() is None:
+                if cursor.fetchone() is None:
                     cursor.execute(
                         "INSERT INTO sync_changes "
                         "(document_id, change_type, old_path, new_path, content_hash, created_at) "

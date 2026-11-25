@@ -7,12 +7,9 @@ from contextlib import contextmanager
 from dataclasses import replace
 from pathlib import Path
 
-from .models import Note, SyncAction, SyncPlan, SyncBaseline
+from .models import Note, SyncAction, SyncPlan, SyncBaseline, TOMBSTONE_HASH
 from .repository import DocumentRepository
 from .scanner import normalize_relative_path, parse_frontmatter, resolve_write_path, scan_vault
-
-
-TOMBSTONE_HASH = "0" * 64
 
 
 def _sha256(text: str) -> str:
@@ -294,14 +291,14 @@ class SyncEngine:
                 os.fsync(handle.fileno())
             if _read_hash(target) != action.before_hash:
                 raise ValueError(f"source changed after planning: {action.target_path}")
+            journal_id = self.repository.add_journal(
+                action.target_path, action.before_hash, action.local_hash or _sha256(body),
+                "markdown_replaced",
+            )
             os.replace(temporary, target)
         finally:
             if os.path.exists(temporary):
                 os.unlink(temporary)
-        journal_id = self.repository.add_journal(
-            action.target_path, action.before_hash, action.local_hash or _sha256(body),
-            "markdown_replaced",
-        )
         note = Note(
             document_id=action.document_id,
             path=action.target_path,

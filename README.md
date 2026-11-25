@@ -94,11 +94,28 @@ publish MySQL changes to Markdown, but the MCP server itself remains
 manual decision create rows in `sync_conflicts` and change neither content
 source.
 
+`index` establishes the common baseline for every scanned note, including files
+whose content was already indexed. Run an index pass once after upgrading an
+existing A-stage database before using `sync`.
+
 ## Test
 
 ```powershell
 $env:PYTHONPATH = "src"
 python -m pytest -q
+```
+
+The live MySQL 8 suite is opt-in and creates then drops one uniquely named
+database per test:
+
+```powershell
+$env:PYTHONPATH = "src"
+$env:OBSIDIAN_MYSQL_E2E = "1"
+$env:OBSIDIAN_MYSQL_E2E_HOST = "127.0.0.1"
+$env:OBSIDIAN_MYSQL_E2E_PORT = "3306"
+$env:OBSIDIAN_MYSQL_E2E_USER = "root"
+$env:OBSIDIAN_MYSQL_E2E_PASSWORD = "<your password>"
+python -m pytest tests/test_mysql_e2e.py -q
 ```
 
 ## Windows EXE

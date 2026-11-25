@@ -5,7 +5,7 @@ from dataclasses import replace
 from datetime import datetime, timezone
 from time import monotonic
 
-from .models import Note, ScanResult
+from .models import Note, ScanResult, TOMBSTONE_HASH
 from .repository import DocumentRepository
 from .scanner import scan_vault
 
@@ -36,6 +36,9 @@ class Indexer:
             if change_type == "skip":
                 counts["skipped"] += 1
                 seen_ids.add(current.document_id)
+                self.repository.set_baseline(
+                    current.document_id, note.content_hash, note.path
+                )
                 continue
             if change_type == "rename":
                 counts["renamed"] += 1
@@ -48,12 +51,18 @@ class Indexer:
             else:
                 counts["updated" if change_type == "update" else "created"] += 1
                 stored = self.repository.upsert(note, change_type)
+            self.repository.set_baseline(
+                stored.document_id, stored.content_hash, stored.path
+            )
             seen_ids.add(stored.document_id)
 
         deletions_enabled = full or _same_boundary(incoming, existing)
         for note in existing if deletions_enabled else ():
             if note.document_id not in seen_ids:
                 self.repository.mark_deleted(note.document_id, note.path)
+                self.repository.set_baseline(
+                    note.document_id, TOMBSTONE_HASH, note.path
+                )
                 counts["deleted"] += 1
 
         scan_time = datetime.now(timezone.utc).isoformat()
