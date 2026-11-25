@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import sys
 
 from .config import Config
 from .mcp_server import create_server
@@ -71,6 +72,7 @@ def main() -> None:
         service.repository.ensure_database()
         service.repository.ensure_schema()
         result = service.read(args.path, max_chars=args.max_chars)
+    sys.stdout.reconfigure(encoding="utf-8")
     print(json.dumps(result.as_dict() if hasattr(result, "as_dict") else result, ensure_ascii=False, indent=2))
 
 

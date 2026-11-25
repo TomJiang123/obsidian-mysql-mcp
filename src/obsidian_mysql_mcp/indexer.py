@@ -5,7 +5,7 @@ from dataclasses import replace
 from datetime import datetime, timezone
 from time import monotonic
 
-from .models import Note, ScanResult, TOMBSTONE_HASH
+from .models import Note, ScanResult
 from .repository import DocumentRepository
 from .scanner import scan_vault
 
@@ -19,11 +19,13 @@ class Indexer:
         started = monotonic()
         incoming = scan_vault(self.vault_path)
         existing = self._existing_notes()
+        baselines = {row.document_id: row for row in self.repository.all_baselines()}
         by_path = {note.path: note for note in existing}
         by_hash = _hash_index(existing)
         incoming_paths = {note.path for note in incoming}
         seen_ids: set[str] = set()
         counts = Counter(scanned=len(incoming))
+        writes: list[tuple[Note, str, str | None]] = []
 
         for note in incoming:
             current = by_path.get(note.path)
@@ -36,34 +38,39 @@ class Indexer:
             if change_type == "skip":
                 counts["skipped"] += 1
                 seen_ids.add(current.document_id)
-                self.repository.set_baseline(
-                    current.document_id, note.content_hash, note.path
-                )
+                baseline = baselines.get(current.document_id)
+                if (
+                    baseline is None
+                    or baseline.base_hash != note.content_hash
+                    or baseline.base_path != note.path
+                ):
+                    writes.append((note, "baseline", None))
                 continue
             if change_type == "rename":
                 counts["renamed"] += 1
                 seen_ids.add(current.document_id)
-                stored = self.repository.upsert(
-                    replace(note, document_id=current.document_id),
-                    "rename",
-                    current.path,
+                writes.append(
+                    (
+                        replace(note, document_id=current.document_id),
+                        "rename",
+                        current.path,
+                    )
                 )
             else:
                 counts["updated" if change_type == "update" else "created"] += 1
-                stored = self.repository.upsert(note, change_type)
-            self.repository.set_baseline(
-                stored.document_id, stored.content_hash, stored.path
+                writes.append((note, change_type, None))
+            seen_ids.add(
+                current.document_id if change_type == "rename" else note.document_id
             )
-            seen_ids.add(stored.document_id)
 
         deletions_enabled = full or _same_boundary(incoming, existing)
+        deletes = []
         for note in existing if deletions_enabled else ():
             if note.document_id not in seen_ids:
-                self.repository.mark_deleted(note.document_id, note.path)
-                self.repository.set_baseline(
-                    note.document_id, TOMBSTONE_HASH, note.path
-                )
+                deletes.append(note)
                 counts["deleted"] += 1
+
+        self.repository.apply_index_batch(writes, deletes)
 
         scan_time = datetime.now(timezone.utc).isoformat()
         self.repository.last_scan = scan_time

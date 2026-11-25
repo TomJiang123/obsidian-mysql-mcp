@@ -19,6 +19,7 @@ class Note:
     modified_ns: int
     writer_owner: str = "obsidian"
     source_type: str = "obsidian"
+    declared_document_id: str | None = None
 
 
 @dataclass(frozen=True)

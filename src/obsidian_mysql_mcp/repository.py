@@ -21,6 +21,17 @@ class DocumentRepository:
     def all_notes(self) -> list[Note]:
         raise NotImplementedError
 
+    def apply_index_batch(self, writes, deletes):
+        for note, change_type, old_path in writes:
+            if change_type != "baseline":
+                self.upsert(note, change_type, old_path)
+        for note in deletes:
+            self.mark_deleted(note.document_id, note.path)
+        for note, _, _ in writes:
+            self.set_baseline(note.document_id, note.content_hash, note.path)
+        for note in deletes:
+            self.set_baseline(note.document_id, "0" * 64, note.path)
+
     def upsert(self, note: Note, change_type: str, old_path: str | None = None):
         raise NotImplementedError
 
@@ -429,6 +440,51 @@ class MySQLRepository(DocumentRepository):
             rows = cursor.fetchall()
         return [_row_to_note(row) for row in rows]
 
+    def apply_index_batch(self, writes, deletes):
+        if not writes and not deletes:
+            return
+        with self.connect() as connection, connection.cursor() as cursor:
+            try:
+                for note, change_type, old_path in writes:
+                    if change_type != "baseline":
+                        self._upsert_with_cursor(cursor, note, change_type, old_path)
+                    self._set_baseline_with_cursor(
+                        cursor, note.document_id, note.content_hash, note.path
+                    )
+                for note in deletes:
+                    cursor.execute(
+                        "UPDATE documents SET deleted_at=UTC_TIMESTAMP(6), "
+                        "updated_at=UTC_TIMESTAMP(6) "
+                        "WHERE document_id=%s AND deleted_at IS NULL",
+                        (note.document_id,),
+                    )
+                    if cursor.rowcount:
+                        cursor.execute(
+                            "INSERT INTO sync_changes "
+                            "(document_id, change_type, old_path, new_path, "
+                            "content_hash, created_at) "
+                            "VALUES (%s, 'delete', %s, NULL, %s, UTC_TIMESTAMP(6))",
+                            (note.document_id, note.path, note.content_hash),
+                        )
+                    self._set_baseline_with_cursor(
+                        cursor, note.document_id, "0" * 64, note.path
+                    )
+                connection.commit()
+            except Exception:
+                connection.rollback()
+                raise
+
+    @staticmethod
+    def _set_baseline_with_cursor(cursor, document_id, base_hash, base_path):
+        cursor.execute(
+            "INSERT INTO sync_baselines "
+            "(document_id, base_hash, base_path, updated_at) "
+            "VALUES (%s, %s, %s, UTC_TIMESTAMP(6)) "
+            "ON DUPLICATE KEY UPDATE base_hash=VALUES(base_hash), "
+            "base_path=VALUES(base_path), updated_at=UTC_TIMESTAMP(6)",
+            (document_id, base_hash, base_path),
+        )
+
     def upsert(self, note: Note, change_type: str, old_path: str | None = None):
         if len(note.path) > 700:
             raise ValueError("vault path exceeds the 700-character MySQL limit")
@@ -589,13 +645,8 @@ class MySQLRepository(DocumentRepository):
 
     def set_baseline(self, document_id: str, base_hash: str, base_path: str):
         with self.connect() as connection, connection.cursor() as cursor:
-            cursor.execute(
-                "INSERT INTO sync_baselines "
-                "(document_id, base_hash, base_path, updated_at) "
-                "VALUES (%s, %s, %s, UTC_TIMESTAMP(6)) "
-                "ON DUPLICATE KEY UPDATE base_hash=VALUES(base_hash), "
-                "base_path=VALUES(base_path), updated_at=UTC_TIMESTAMP(6)",
-                (document_id, base_hash, base_path),
+            self._set_baseline_with_cursor(
+                cursor, document_id, base_hash, base_path
             )
             if base_hash == "0" * 64:
                 cursor.execute(

@@ -39,3 +39,21 @@ def test_deleted_file_is_soft_deleted_when_scan_is_healthy(tmp_path: Path):
     file.unlink()
     assert indexer.scan(full=True).deleted == 1
     assert repository.status()["documents"] == 0
+
+
+def test_unchanged_scan_does_not_rewrite_baselines(tmp_path: Path):
+    (tmp_path / "note.md").write_text("content", encoding="utf-8")
+
+    class CountingRepository(MemoryRepository):
+        batches = []
+
+        def apply_index_batch(self, writes, deletes):
+            self.batches.append((list(writes), list(deletes)))
+            super().apply_index_batch(writes, deletes)
+
+    repository = CountingRepository()
+    indexer = Indexer(repository, str(tmp_path))
+    indexer.scan()
+    indexer.scan()
+
+    assert repository.batches[-1] == ([], [])

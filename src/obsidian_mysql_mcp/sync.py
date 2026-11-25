@@ -9,7 +9,7 @@ from pathlib import Path
 
 from .models import Note, SyncAction, SyncPlan, SyncBaseline, TOMBSTONE_HASH
 from .repository import DocumentRepository
-from .scanner import normalize_relative_path, parse_frontmatter, resolve_write_path, scan_vault
+from .scanner import normalize_relative_path, resolve_write_path, scan_vault
 
 
 def _sha256(text: str) -> str:
@@ -58,6 +58,7 @@ class SyncEngine:
 
     def plan(self) -> SyncPlan:
         local = {note.path: note for note in scan_vault(self.vault_path)}
+        remote = {note.document_id: note for note in self.repository.all_notes()}
         actions: list[SyncAction] = []
         consumed: set[str] = set()
         for baseline in self.repository.all_baselines():
@@ -65,7 +66,6 @@ class SyncEngine:
                 continue
             try:
                 base_path = normalize_relative_path(baseline.base_path)
-                resolve_write_path(self.vault_path, base_path)
             except ValueError:
                 action = SyncAction(
                     "reject_path_traversal", baseline.document_id, baseline.base_hash,
@@ -75,13 +75,14 @@ class SyncEngine:
                 baseline = SyncBaseline(
                     baseline.document_id, baseline.base_hash, base_path
                 )
-                action = self._plan_document(baseline, local, consumed)
+                action = self._plan_document(
+                    baseline, local, remote.get(baseline.document_id), consumed
+                )
             if action is not None:
                 actions.append(action)
         return SyncPlan(actions)
 
-    def _plan_document(self, baseline, local, consumed):
-        remote = self.repository.find_by_id(baseline.document_id)
+    def _plan_document(self, baseline, local, remote, consumed):
         current = local.get(baseline.base_path)
         if current is not None:
             consumed.add(current.path)
@@ -93,7 +94,7 @@ class SyncEngine:
         ]
         if remote is not None and len(candidates) == 1:
             candidate = candidates[0]
-            if self._identity_conflicts(candidate.path, baseline.document_id):
+            if self._identity_conflicts(candidate, baseline.document_id):
                 consumed.add(candidate.path)
                 return SyncAction(
                     "conflict_identity", baseline.document_id, baseline.base_hash,
@@ -128,7 +129,7 @@ class SyncEngine:
         )
 
     def _plan_same_path(self, baseline, remote, local_note):
-        if self._identity_conflicts(local_note.path, baseline.document_id):
+        if self._identity_conflicts(local_note, baseline.document_id):
             return SyncAction(
                 "conflict_identity", baseline.document_id, baseline.base_hash,
                 local_note.content_hash, remote.content_hash if remote else None,
@@ -160,15 +161,12 @@ class SyncEngine:
             before_hash=local_note.content_hash,
         )
 
-    def _identity_conflicts(self, path: str, document_id: str) -> bool:
-        target = resolve_write_path(self.vault_path, path)
-        if not target.is_file():
-            return False
-        frontmatter, _ = parse_frontmatter(
-            target.read_text(encoding="utf-8", errors="replace")
+    @staticmethod
+    def _identity_conflicts(note: Note, document_id: str) -> bool:
+        return bool(
+            note.declared_document_id
+            and note.declared_document_id != document_id
         )
-        declared = frontmatter.get("document_id")
-        return bool(declared and str(declared) != document_id)
 
     def apply(self, plan: SyncPlan) -> list[str]:
         result: list[str] = []
@@ -280,6 +278,7 @@ class SyncEngine:
     def _publish(self, action: SyncAction) -> str:
         target = resolve_write_path(self.vault_path, action.target_path)
         body = action.body or ""
+        replacement_hash = _sha256(body)
         if _read_hash(target) != action.before_hash:
             raise ValueError(f"source changed after planning: {action.target_path}")
         target.parent.mkdir(parents=True, exist_ok=True)
@@ -292,7 +291,7 @@ class SyncEngine:
             if _read_hash(target) != action.before_hash:
                 raise ValueError(f"source changed after planning: {action.target_path}")
             journal_id = self.repository.add_journal(
-                action.target_path, action.before_hash, action.local_hash or _sha256(body),
+                action.target_path, action.before_hash, replacement_hash,
                 "markdown_replaced",
             )
             os.replace(temporary, target)
@@ -304,7 +303,7 @@ class SyncEngine:
             path=action.target_path,
             title=Path(action.target_path).stem,
             body=body,
-            content_hash=_sha256(body),
+            content_hash=replacement_hash,
             revision=0,
             size_bytes=len(body.encode("utf-8")),
             modified_ns=target.stat().st_mtime_ns,

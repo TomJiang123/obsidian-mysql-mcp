@@ -72,6 +72,11 @@ def scan_vault(vault_path: str | Path, *, max_file_kb: int = 1024) -> list[Note]
                     revision=0,
                     size_bytes=len(raw.encode("utf-8")),
                     modified_ns=stat.st_mtime_ns,
+                    declared_document_id=(
+                        str(frontmatter["document_id"])
+                        if frontmatter.get("document_id") is not None
+                        else None
+                    ),
                 )
             )
     return notes
