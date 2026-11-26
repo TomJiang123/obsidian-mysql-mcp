@@ -4,8 +4,9 @@ Obsidian remains the editable source of Markdown. MySQL stores a searchable
 index, document revisions, sync changes, and write audit records. Codex and
 DSH connect to the same stdio MCP server.
 
-This is the A stage of an A -> C plan. Writes from MCP are restricted to
-`inbox/`; ordinary notes under `wiki/`, `raw/`, and `我/` remain Obsidian-owned.
+Bidirectional synchronization is available through the explicit `sync` CLI.
+Writes from the MCP server itself remain restricted to `inbox/`; ordinary
+notes under `wiki/`, `raw/`, and `我/` remain Obsidian-owned.
 
 ## Requirements
 

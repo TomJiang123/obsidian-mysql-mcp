@@ -1,8 +1,8 @@
 # Obsidian MySQL Bidirectional Sync Design
 
-**Status:** approved for implementation planning, not implemented
+**Status:** implemented and verified against MySQL 8
 
-**Scope:** Define conflict, rename, deletion, atomic-apply, and recovery behavior for the C stage. The current MCP interface remains an A-stage read/index/append service.
+**Scope:** Define conflict, rename, deletion, atomic-apply, and recovery behavior for the C-stage sync engine. The MCP interface remains a read/index/append-inbox service.
 
 ## Invariants
 

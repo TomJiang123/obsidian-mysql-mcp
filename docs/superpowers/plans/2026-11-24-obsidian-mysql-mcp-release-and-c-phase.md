@@ -1,5 +1,10 @@
 # Obsidian MySQL MCP Release and C-Phase Design Plan
 
+> **Execution status (2026-11-26):** Tasks 1-3 and 5-7 are complete. Task 4 is
+> intentionally deferred because GitHub publication was stopped by the user.
+> The C-stage implementation and its live MySQL verification were delivered in
+> later commits. The unchecked boxes below preserve the original plan.
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** Publish the verified A-stage implementation as an independent private repository, then lock down the C-stage bidirectional-sync rules before any code can modify `wiki/`, `raw/`, or `我/`.
