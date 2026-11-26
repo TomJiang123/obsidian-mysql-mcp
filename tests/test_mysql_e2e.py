@@ -143,6 +143,22 @@ def test_clean_local_update_indexes_mysql(mysql_repo):
     assert state["audits"] == 0
 
 
+def test_skip_only_plan_applies_without_lock(mysql_repo):
+    repository, vault = mysql_repo
+    remote = _seed(repository, "wiki/page.md", "base")
+    (vault / "wiki").mkdir()
+    (vault / "wiki/page.md").write_text("base", encoding="utf-8")
+
+    engine = SyncEngine(repository, str(vault))
+    plan = engine.plan()
+    result = engine.apply(plan)
+
+    assert [action.kind for action in plan.actions] == ["skip"]
+    assert result == ["skip"]
+    assert (vault / "wiki/page.md").read_text(encoding="utf-8") == "base"
+    assert not (vault / ".obsidian-mysql-sync.lock").exists()
+
+
 def test_clean_remote_update_publishes_markdown(mysql_repo):
     repository, vault = mysql_repo
     remote = _seed(repository, "wiki/page.md", "base")
