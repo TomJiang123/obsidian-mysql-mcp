@@ -468,6 +468,19 @@ def test_sync_engine_does_not_write_outside_apply_command(tmp_path: Path):
     assert plan.actions[0].kind == "publish_markdown"
 
 
+def test_skip_only_apply_does_not_create_lock(tmp_path: Path):
+    repository = MemoryRepository()
+    _seed(repository, "wiki/page.md", "base")
+    (tmp_path / "wiki").mkdir()
+    (tmp_path / "wiki" / "page.md").write_text("base", encoding="utf-8")
+
+    engine = SyncEngine(repository, str(tmp_path))
+    result = engine.apply(engine.plan())
+
+    assert result == ["skip"]
+    assert not (tmp_path / ".obsidian-mysql-sync.lock").exists()
+
+
 def test_completed_commit_is_not_marked_failed(tmp_path: Path):
     repository = CommitThenFailRepository()
     remote = _seed(repository, "wiki/page.md", "base")

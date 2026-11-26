@@ -178,14 +178,16 @@ class SyncEngine:
         result: list[str] = []
         for action in plan.actions:
             self._verify(source_path=action.source_path, target_path=action.target_path)
-            self._verify_remote(action)
+        self._verify_remotes(plan.actions)
         if self.repository.has_incomplete_journal():
             raise RuntimeError("incomplete sync journal requires manual recovery")
+        if all(action.kind == "skip" for action in plan.actions):
+            return ["skip"] * len(plan.actions)
         with self._lock():
             if self.repository.has_incomplete_journal():
                 raise RuntimeError("incomplete sync journal requires manual recovery")
+            self._verify_remotes(plan.actions)
             for action in plan.actions:
-                self._verify_remote(action)
                 result.append(self._apply_action(action))
         return result
 
@@ -197,13 +199,18 @@ class SyncEngine:
             raise ValueError(f"path traversal: {exc}") from exc
         resolve_write_path(self.vault_path, target_path)
 
-    def _verify_remote(self, action: SyncAction):
-        if action.kind == "reject_path_traversal":
-            return
-        remote = self.repository.find_by_id(action.document_id)
-        current_hash = remote.content_hash if remote is not None else None
-        if current_hash != action.remote_hash:
-            raise ValueError(f"remote changed after planning: {action.document_id}")
+    def _verify_remotes(self, actions: list[SyncAction]):
+        current = {
+            note.document_id: note.content_hash
+            for note in self.repository.all_notes()
+        }
+        for action in actions:
+            if action.kind == "reject_path_traversal":
+                continue
+            if current.get(action.document_id) != action.remote_hash:
+                raise ValueError(
+                    f"remote changed after planning: {action.document_id}"
+                )
 
     def _apply_action(self, action: SyncAction) -> str:
         repository = self.repository
