@@ -25,22 +25,29 @@ def document_id_for_path(path: str) -> str:
     return hashlib.sha256(normalize_relative_path(path).encode("utf-8")).hexdigest()
 
 
-def parse_frontmatter(text: str) -> tuple[dict, str]:
+def split_frontmatter(text: str) -> tuple[str, str]:
     if not text.startswith("---"):
-        return {}, text
+        return "", text
     lines = text.splitlines(keepends=True)
     if not lines or lines[0].strip() != "---":
-        return {}, text
+        return "", text
     for index in range(1, len(lines)):
         if lines[index].strip() == "---":
-            raw = "".join(lines[1:index])
-            try:
-                data = yaml.safe_load(raw) or {}
-            except yaml.YAMLError:
-                data = {}
-            if not isinstance(data, dict):
-                data = {}
-            return data, "".join(lines[index + 1 :])
+            return "".join(lines[: index + 1]), "".join(lines[index + 1 :])
+    return "", text
+
+
+def parse_frontmatter(text: str) -> tuple[dict, str]:
+    prefix, body = split_frontmatter(text)
+    if prefix:
+        raw = "".join(prefix.splitlines(keepends=True)[1:-1])
+        try:
+            data = yaml.safe_load(raw) or {}
+        except yaml.YAMLError:
+            data = {}
+        if not isinstance(data, dict):
+            data = {}
+        return data, body
     return {}, text
 
 

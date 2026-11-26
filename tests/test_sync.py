@@ -101,6 +101,64 @@ def test_clean_remote_update_publishes_markdown(tmp_path: Path):
     assert state["audits"] == 1
 
 
+def test_remote_update_preserves_frontmatter(tmp_path: Path):
+    repository = MemoryRepository()
+    path = "wiki/page.md"
+    original = (
+        "---\n"
+        "document_id: stable-id\n"
+        "title: Original\n"
+        "tags:\n"
+        "  - test\n"
+        "---\n"
+        "old body\n"
+    )
+    document_id = "stable-id"
+    raw_hash = _hash(original)
+    repository.notes[document_id] = Note(
+        document_id=document_id,
+        path=path,
+        title="Original",
+        body="old body\n",
+        content_hash=raw_hash,
+        revision=1,
+        size_bytes=len(original.encode("utf-8")),
+        modified_ns=1,
+    )
+    repository.set_baseline(document_id, raw_hash, path)
+    (tmp_path / "wiki").mkdir()
+    (tmp_path / path).write_text(original, encoding="utf-8")
+    published = "remote update\n"
+    repository.notes[document_id] = Note(
+        document_id=document_id,
+        path=path,
+        title="Original",
+        body=published,
+        content_hash=_hash(published),
+        revision=2,
+        size_bytes=len(published.encode("utf-8")),
+        modified_ns=2,
+    )
+
+    engine = SyncEngine(repository, str(tmp_path))
+    plan = engine.plan()
+    result = engine.apply(plan)
+
+    expected = original.split("---\nold body\n", 1)[0] + "---\n" + published
+    state = _state(repository, tmp_path, document_id, path)
+    assert result == ["publish_markdown"]
+    assert state["markdown"] == expected
+    assert "document_id: stable-id\n" in state["markdown"]
+    assert "title: Original\n" in state["markdown"]
+    assert "  - test\n" in state["markdown"]
+    assert state["remote_body"] == published
+    assert state["remote_hash"] == _hash(expected)
+    assert state["baseline_hash"] == _hash(expected)
+    assert state["changes"] == 1
+    assert state["conflicts"] == 0
+    assert state["audits"] == 1
+
+
 def test_both_sides_converge_without_write(tmp_path: Path):
     repository = MemoryRepository()
     remote = _seed(repository, "wiki/page.md", "base")

@@ -9,7 +9,13 @@ from pathlib import Path
 
 from .models import Note, SyncAction, SyncPlan, SyncBaseline, TOMBSTONE_HASH
 from .repository import DocumentRepository
-from .scanner import normalize_relative_path, resolve_write_path, scan_vault
+from .scanner import (
+    normalize_relative_path,
+    parse_frontmatter,
+    resolve_write_path,
+    scan_vault,
+    split_frontmatter,
+)
 
 
 def _sha256(text: str) -> str:
@@ -278,14 +284,18 @@ class SyncEngine:
     def _publish(self, action: SyncAction) -> str:
         target = resolve_write_path(self.vault_path, action.target_path)
         body = action.body or ""
-        replacement_hash = _sha256(body)
         if _read_hash(target) != action.before_hash:
             raise ValueError(f"source changed after planning: {action.target_path}")
+        prefix, _ = split_frontmatter(target.read_text(encoding="utf-8", errors="replace"))
+        if prefix and not prefix.endswith(("\n", "\r")):
+            prefix += "\n"
+        content = prefix + body
+        replacement_hash = _sha256(content)
         target.parent.mkdir(parents=True, exist_ok=True)
         descriptor, temporary = tempfile.mkstemp(prefix=".sync-", dir=target.parent)
         try:
             with os.fdopen(descriptor, "w", encoding="utf-8", newline="") as handle:
-                handle.write(body)
+                handle.write(content)
                 handle.flush()
                 os.fsync(handle.fileno())
             if _read_hash(target) != action.before_hash:
@@ -298,14 +308,15 @@ class SyncEngine:
         finally:
             if os.path.exists(temporary):
                 os.unlink(temporary)
+        frontmatter, _ = parse_frontmatter(content)
         note = Note(
             document_id=action.document_id,
             path=action.target_path,
-            title=Path(action.target_path).stem,
+            title=str(frontmatter.get("title") or Path(action.target_path).stem),
             body=body,
             content_hash=replacement_hash,
             revision=0,
-            size_bytes=len(body.encode("utf-8")),
+            size_bytes=len(content.encode("utf-8")),
             modified_ns=target.stat().st_mtime_ns,
         )
         try:

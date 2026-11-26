@@ -165,6 +165,62 @@ def test_clean_remote_update_publishes_markdown(mysql_repo):
     assert state["audits"] == 1
 
 
+def test_remote_update_preserves_frontmatter(mysql_repo):
+    repository, vault = mysql_repo
+    path = "wiki/page.md"
+    original = (
+        "---\n"
+        "document_id: stable-id\n"
+        "title: Original\n"
+        "tags:\n"
+        "  - test\n"
+        "---\n"
+        "old body\n"
+    )
+    document_id = "stable-id"
+    remote = Note(
+        document_id=document_id,
+        path=path,
+        title="Original",
+        body="old body\n",
+        content_hash=_hash(original),
+        revision=1,
+        size_bytes=len(original.encode("utf-8")),
+        modified_ns=1,
+    )
+    repository.upsert(remote, "create")
+    repository.set_baseline(document_id, remote.content_hash, path)
+    _clear_activity(repository)
+    (vault / "wiki").mkdir()
+    (vault / path).write_text(original, encoding="utf-8")
+    published = "remote update\n"
+    _remote_update(repository, remote, published)
+
+    plan, result = _apply(repository, vault)
+    expected = original.split("---\nold body\n", 1)[0] + "---\n" + published
+    state = _state(repository, vault, document_id, path)
+    assert [action.kind for action in plan.actions] == ["publish_markdown"]
+    assert result == ["publish_markdown"]
+    assert state["markdown"] == expected
+    assert "document_id: stable-id\n" in state["markdown"]
+    assert "title: Original\n" in state["markdown"]
+    assert "  - test\n" in state["markdown"]
+    assert state["remote_body"] == published
+    assert state["remote_hash"] == _hash(expected)
+    assert state["baseline_hash"] == _hash(expected)
+    assert state["changes"] == 1
+    assert state["conflicts"] == 0
+    assert state["audits"] == 1
+    with repository.connect() as connection, connection.cursor() as cursor:
+        cursor.execute(
+            "SELECT replacement_hash, status FROM sync_apply_journal "
+            "ORDER BY id DESC LIMIT 1"
+        )
+        journal = cursor.fetchone()
+    assert journal["replacement_hash"] == _hash(expected)
+    assert journal["status"] == "complete"
+
+
 def test_both_sides_converge_without_write(mysql_repo):
     repository, vault = mysql_repo
     remote = _seed(repository, "wiki/page.md", "base")
