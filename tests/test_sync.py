@@ -392,6 +392,33 @@ def test_source_changed_after_plan_is_rejected(tmp_path: Path):
     assert len(repository.journal) == 0
 
 
+def test_remote_changed_after_plan_is_rejected(tmp_path: Path):
+    repository = MemoryRepository()
+    remote = _seed(repository, "wiki/page.md", "base")
+    (tmp_path / "wiki").mkdir()
+    (tmp_path / "wiki" / "page.md").write_text("base", encoding="utf-8")
+    _remote_update(repository, remote, "remote edit\n")
+
+    engine = SyncEngine(repository, str(tmp_path))
+    plan = engine.plan()
+    repository.notes[remote.document_id] = _note(
+        remote.path, "later remote edit\n", remote.document_id
+    )
+    with pytest.raises(ValueError, match="remote changed after planning"):
+        engine.apply(plan)
+
+    state = _state(repository, tmp_path, remote.document_id, remote.path)
+    assert [action.kind for action in plan.actions] == ["publish_markdown"]
+    assert state["markdown"] == "base"
+    assert state["remote_body"] == "later remote edit\n"
+    assert state["remote_hash"] == _hash("later remote edit\n")
+    assert state["baseline_hash"] == _hash("base")
+    assert state["changes"] == 0
+    assert state["conflicts"] == 0
+    assert state["audits"] == 0
+    assert repository.journal == []
+
+
 class CommitFailingRepository(MemoryRepository):
     def commit_sync(self, *args, **kwargs):
         raise RuntimeError("simulated MySQL commit failure")

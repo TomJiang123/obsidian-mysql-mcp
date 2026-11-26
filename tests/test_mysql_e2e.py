@@ -432,6 +432,34 @@ def test_source_changed_after_plan_is_rejected(mysql_repo):
         assert int(cursor.fetchone()["count"]) == 0
 
 
+def test_remote_changed_after_plan_is_rejected(mysql_repo):
+    repository, vault = mysql_repo
+    remote = _seed(repository, "wiki/page.md", "base")
+    (vault / "wiki").mkdir()
+    target = vault / "wiki/page.md"
+    target.write_text("base", encoding="utf-8")
+    _remote_update(repository, remote, "remote edit\n")
+
+    engine = SyncEngine(repository, str(vault))
+    plan = engine.plan()
+    _remote_update(repository, remote, "later remote edit\n")
+    with pytest.raises(ValueError, match="remote changed after planning"):
+        engine.apply(plan)
+    state = _state(repository, vault, remote.document_id, remote.path)
+
+    assert [action.kind for action in plan.actions] == ["publish_markdown"]
+    assert state["markdown"] == "base"
+    assert state["remote_body"] == "later remote edit\n"
+    assert state["remote_hash"] == _hash("later remote edit\n")
+    assert state["baseline_hash"] == _hash("base")
+    assert state["changes"] == 0
+    assert state["conflicts"] == 0
+    assert state["audits"] == 0
+    with repository.connect() as connection, connection.cursor() as cursor:
+        cursor.execute("SELECT COUNT(*) AS count FROM sync_apply_journal")
+        assert int(cursor.fetchone()["count"]) == 0
+
+
 def test_mysql_commit_failure_preserves_markdown(mysql_repo):
     repository, vault = mysql_repo
     remote = _seed(repository, "wiki/page.md", "base")
