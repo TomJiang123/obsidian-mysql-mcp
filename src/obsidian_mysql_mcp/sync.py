@@ -259,7 +259,8 @@ class SyncEngine:
             stored = replace(note, document_id=action.document_id)
             repository.commit_sync(
                 stored, "rename", action.document_id, stored.content_hash,
-                action.target_path, old_path=action.source_path,
+                action.target_path, expected_hash=action.remote_hash,
+                old_path=action.source_path,
             )
             return action.kind
         if action.kind == "index_markdown":
@@ -272,7 +273,7 @@ class SyncEngine:
             stored = replace(local_note, document_id=action.document_id)
             repository.update_sync_document(
                 stored, "update", action.document_id, stored.content_hash,
-                action.target_path,
+                action.target_path, expected_hash=action.remote_hash,
             )
             return action.kind
         if action.kind == "publish_markdown":
@@ -285,7 +286,7 @@ class SyncEngine:
                 raise ValueError(f"source changed after planning: {action.source_path}")
             repository.delete_sync_document(
                 action.document_id, action.source_path, TOMBSTONE_HASH,
-                tombstone=False,
+                expected_hash=action.remote_hash, tombstone=False,
             )
             return action.kind
         if action.kind == "tombstone":
@@ -293,7 +294,7 @@ class SyncEngine:
                 raise ValueError(f"source changed after planning: {action.source_path}")
             repository.delete_sync_document(
                 action.document_id, action.source_path, TOMBSTONE_HASH,
-                tombstone=True,
+                expected_hash=action.remote_hash, tombstone=True,
             )
             return action.kind
         raise ValueError(f"unknown sync action: {action.kind}")
@@ -339,7 +340,8 @@ class SyncEngine:
         try:
             self.repository.commit_sync(
                 note, "update", action.document_id, note.content_hash,
-                action.target_path, audit=True, journal_id=journal_id,
+                action.target_path, expected_hash=action.remote_hash,
+                audit=True, journal_id=journal_id,
             )
         except Exception:
             if self.repository.get_journal(journal_id)["status"] != "complete":

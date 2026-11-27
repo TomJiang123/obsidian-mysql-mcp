@@ -337,6 +337,34 @@ def test_local_delete_soft_deletes_mysql(mysql_repo):
     assert state["audits"] == 0
 
 
+def test_remote_race_during_delete_keeps_mysql_row(mysql_repo, monkeypatch):
+    repository, vault = mysql_repo
+    remote = _seed(repository, "wiki/page.md", "base")
+    (vault / "wiki").mkdir()
+    original_delete = repository.delete_sync_document
+    raced = False
+
+    def racing_delete(*args, **kwargs):
+        nonlocal raced
+        if not raced:
+            raced = True
+            _remote_update(repository, remote, "concurrent remote\n")
+        return original_delete(*args, **kwargs)
+
+    monkeypatch.setattr(repository, "delete_sync_document", racing_delete)
+    engine = SyncEngine(repository, str(vault))
+    plan = engine.plan()
+    with pytest.raises(ValueError, match="remote changed during sync commit"):
+        engine.apply(plan)
+    state = _state(repository, vault, remote.document_id, remote.path)
+
+    assert [action.kind for action in plan.actions] == ["soft_delete_mysql"]
+    assert state["remote_body"] == "concurrent remote\n"
+    assert state["baseline_hash"] == _hash("base")
+    assert state["changes"] == 0
+    assert state["conflicts"] == 0
+
+
 def test_remote_delete_requires_manual_resolution_initially(mysql_repo):
     repository, vault = mysql_repo
     remote = _seed(repository, "wiki/page.md", "base")
@@ -507,6 +535,42 @@ def test_mysql_commit_failure_preserves_markdown(mysql_repo):
     assert [action.kind for action in plan.actions] == ["publish_markdown"]
     assert state["markdown"] == published
     assert state["remote_body"] == published
+    assert state["baseline_hash"] == _hash("base")
+    assert state["changes"] == 0
+    assert state["conflicts"] == 0
+    assert state["audits"] == 0
+    assert journal["status"] == "mysql_commit_failed"
+
+
+def test_remote_race_during_publish_does_not_overwrite_mysql(mysql_repo, monkeypatch):
+    repository, vault = mysql_repo
+    remote = _seed(repository, "wiki/page.md", "base")
+    (vault / "wiki").mkdir()
+    (vault / "wiki/page.md").write_text("base", encoding="utf-8")
+    _remote_update(repository, remote, "remote edit\n")
+    original_commit = repository.commit_sync
+    raced = False
+
+    def racing_commit(*args, **kwargs):
+        nonlocal raced
+        if not raced:
+            raced = True
+            _remote_update(repository, remote, "concurrent remote\n")
+        return original_commit(*args, **kwargs)
+
+    monkeypatch.setattr(repository, "commit_sync", racing_commit)
+    engine = SyncEngine(repository, str(vault))
+    plan = engine.plan()
+    with pytest.raises(ValueError, match="remote changed during sync commit"):
+        engine.apply(plan)
+    state = _state(repository, vault, remote.document_id, remote.path)
+    with repository.connect() as connection, connection.cursor() as cursor:
+        cursor.execute("SELECT status FROM sync_apply_journal")
+        journal = cursor.fetchone()
+
+    assert [action.kind for action in plan.actions] == ["publish_markdown"]
+    assert state["markdown"] == "remote edit\n"
+    assert state["remote_body"] == "concurrent remote\n"
     assert state["baseline_hash"] == _hash("base")
     assert state["changes"] == 0
     assert state["conflicts"] == 0

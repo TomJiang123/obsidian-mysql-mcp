@@ -80,13 +80,44 @@ class DocumentRepository:
     def complete_journal(self, journal_id: int):
         raise NotImplementedError
 
-    def commit_sync(self, *args, **kwargs):
+    def commit_sync(
+        self,
+        note: Note | None,
+        change_type: str,
+        document_id: str,
+        base_hash: str,
+        base_path: str,
+        *,
+        expected_hash: str | None,
+        old_path: str | None = None,
+        audit: bool = False,
+        journal_id: int | None = None,
+    ):
         raise NotImplementedError
 
-    def update_sync_document(self, *args, **kwargs):
+    def update_sync_document(
+        self,
+        note: Note,
+        change_type: str,
+        document_id: str,
+        base_hash: str,
+        base_path: str,
+        *,
+        expected_hash: str | None,
+        old_path: str | None = None,
+        audit: bool = False,
+    ):
         raise NotImplementedError
 
-    def delete_sync_document(self, *args, **kwargs):
+    def delete_sync_document(
+        self,
+        document_id: str,
+        source_uri: str,
+        base_hash: str,
+        *,
+        expected_hash: str | None,
+        tombstone: bool,
+    ):
         raise NotImplementedError
 
 
@@ -286,10 +317,12 @@ class MemoryRepository(DocumentRepository):
         base_hash: str,
         base_path: str,
         *,
+        expected_hash: str | None,
         old_path: str | None = None,
         audit: bool = False,
         journal_id: int | None = None,
     ):
+        self._assert_expected_remote(document_id, expected_hash)
         if note is not None:
             self.upsert(note, change_type, old_path)
         self.set_baseline(document_id, base_hash, base_path)
@@ -312,9 +345,11 @@ class MemoryRepository(DocumentRepository):
         base_hash: str,
         base_path: str,
         *,
+        expected_hash: str | None,
         old_path: str | None = None,
         audit: bool = False,
     ):
+        self._assert_expected_remote(document_id, expected_hash)
         self.upsert(note, change_type, old_path)
         self.set_baseline(document_id, base_hash, base_path)
         if audit:
@@ -326,8 +361,10 @@ class MemoryRepository(DocumentRepository):
         source_uri: str,
         base_hash: str,
         *,
+        expected_hash: str | None,
         tombstone: bool,
     ):
+        self._assert_expected_remote(document_id, expected_hash)
         if not tombstone:
             if self.find_by_id(document_id) is not None:
                 self.mark_deleted(document_id, source_uri)
@@ -336,6 +373,14 @@ class MemoryRepository(DocumentRepository):
         self.mark_deleted(document_id, source_uri)
         self.record_tombstone(document_id, source_uri, base_hash)
         self.set_baseline(document_id, base_hash, source_uri)
+
+    def _assert_expected_remote(
+        self, document_id: str, expected_hash: str | None
+    ):
+        current = self.find_by_id(document_id)
+        current_hash = current.content_hash if current else None
+        if current_hash != expected_hash:
+            raise ValueError(f"remote changed during sync commit: {document_id}")
 
 
 def _excerpt(text: str, query: str, radius: int = 100) -> str:
@@ -775,12 +820,16 @@ class MySQLRepository(DocumentRepository):
         base_hash: str,
         base_path: str,
         *,
+        expected_hash: str | None,
         old_path: str | None = None,
         audit: bool = False,
         journal_id: int | None = None,
     ):
         with self.connect() as connection, connection.cursor() as cursor:
             try:
+                self._assert_expected_remote_with_cursor(
+                    cursor, document_id, expected_hash
+                )
                 if note is not None:
                     self._upsert_with_cursor(cursor, note, change_type, old_path)
                 cursor.execute(
@@ -824,11 +873,15 @@ class MySQLRepository(DocumentRepository):
         base_hash: str,
         base_path: str,
         *,
+        expected_hash: str | None,
         old_path: str | None = None,
         audit: bool = False,
     ):
         with self.connect() as connection, connection.cursor() as cursor:
             try:
+                self._assert_expected_remote_with_cursor(
+                    cursor, document_id, expected_hash
+                )
                 self._upsert_with_cursor(cursor, note, change_type, old_path)
                 cursor.execute(
                     "INSERT INTO sync_baselines "
@@ -856,10 +909,14 @@ class MySQLRepository(DocumentRepository):
         source_uri: str,
         base_hash: str,
         *,
+        expected_hash: str | None,
         tombstone: bool,
     ):
         with self.connect() as connection, connection.cursor() as cursor:
             try:
+                self._assert_expected_remote_with_cursor(
+                    cursor, document_id, expected_hash
+                )
                 cursor.execute(
                     "UPDATE documents SET deleted_at="
                     "COALESCE(deleted_at, UTC_TIMESTAMP(6)), updated_at=UTC_TIMESTAMP(6) "
@@ -890,6 +947,20 @@ class MySQLRepository(DocumentRepository):
             except Exception:
                 connection.rollback()
                 raise
+
+    @staticmethod
+    def _assert_expected_remote_with_cursor(
+        cursor, document_id: str, expected_hash: str | None
+    ):
+        cursor.execute(
+            "SELECT content_hash FROM documents "
+            "WHERE document_id=%s AND deleted_at IS NULL FOR UPDATE",
+            (document_id,),
+        )
+        row = cursor.fetchone()
+        current_hash = row["content_hash"] if row else None
+        if current_hash != expected_hash:
+            raise ValueError(f"remote changed during sync commit: {document_id}")
 
     @staticmethod
     def _upsert_with_cursor(cursor, note: Note, change_type: str, old_path):

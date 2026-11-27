@@ -430,6 +430,24 @@ class CommitThenFailRepository(MemoryRepository):
         raise RuntimeError("simulated post-commit response failure")
 
 
+class RemoteRaceRepository(MemoryRepository):
+    def __init__(self):
+        super().__init__()
+        self.raced = False
+
+    def commit_sync(
+        self, note, change_type, document_id, base_hash, base_path, **kwargs
+    ):
+        if not self.raced:
+            self.raced = True
+            self.notes[document_id] = _note(
+                note.path, "concurrent remote\n", document_id
+            )
+        return super().commit_sync(
+            note, change_type, document_id, base_hash, base_path, **kwargs
+        )
+
+
 def test_mysql_commit_failure_preserves_markdown(tmp_path: Path):
     repository = CommitFailingRepository()
     remote = _seed(repository, "wiki/page.md", "base")
@@ -453,6 +471,63 @@ def test_mysql_commit_failure_preserves_markdown(tmp_path: Path):
     assert state["audits"] == 0
     assert len(repository.journal) == 1
     assert repository.journal[0]["status"] == "mysql_commit_failed"
+
+
+def test_remote_race_during_publish_does_not_overwrite_mysql(tmp_path: Path):
+    repository = RemoteRaceRepository()
+    remote = _seed(repository, "wiki/page.md", "base")
+    (tmp_path / "wiki").mkdir()
+    (tmp_path / "wiki" / "page.md").write_text("base", encoding="utf-8")
+    _remote_update(repository, remote, "remote edit\n")
+
+    engine = SyncEngine(repository, str(tmp_path))
+    plan = engine.plan()
+    with pytest.raises(ValueError, match="remote changed during sync commit"):
+        engine.apply(plan)
+
+    state = _state(repository, tmp_path, remote.document_id, remote.path)
+    assert [action.kind for action in plan.actions] == ["publish_markdown"]
+    assert state["markdown"] == "remote edit\n"
+    assert state["remote_body"] == "concurrent remote\n"
+    assert state["baseline_hash"] == _hash("base")
+    assert state["changes"] == 0
+    assert state["conflicts"] == 0
+    assert state["audits"] == 0
+    assert repository.journal[0]["status"] == "mysql_commit_failed"
+
+
+class DeleteRaceRepository(MemoryRepository):
+    def __init__(self):
+        super().__init__()
+        self.raced = False
+
+    def delete_sync_document(self, *args, **kwargs):
+        if not self.raced:
+            self.raced = True
+            document_id = args[0]
+            note = self.notes[document_id]
+            self.notes[document_id] = _note(
+                note.path, "concurrent remote\n", document_id
+            )
+        return super().delete_sync_document(*args, **kwargs)
+
+
+def test_remote_race_during_delete_keeps_mysql_row(tmp_path: Path):
+    repository = DeleteRaceRepository()
+    remote = _seed(repository, "wiki/page.md", "base")
+    (tmp_path / "wiki").mkdir()
+
+    engine = SyncEngine(repository, str(tmp_path))
+    plan = engine.plan()
+    with pytest.raises(ValueError, match="remote changed during sync commit"):
+        engine.apply(plan)
+
+    state = _state(repository, tmp_path, remote.document_id, remote.path)
+    assert [action.kind for action in plan.actions] == ["soft_delete_mysql"]
+    assert state["remote_body"] == "concurrent remote\n"
+    assert state["baseline_hash"] == _hash("base")
+    assert state["changes"] == 0
+    assert state["conflicts"] == 0
 
 
 def test_sync_engine_does_not_write_outside_apply_command(tmp_path: Path):
