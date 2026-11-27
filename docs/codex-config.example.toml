@@ -3,7 +3,6 @@ command = "C:/Users/32172/anaconda3/python.exe"
 args = ["-m", "obsidian_mysql_mcp.mcp_server"]
 cwd = "C:/Toms_computer/codex/obsidian-mysql-mcp"
 env_vars = [
-  "OBSIDIAN_MYSQL_PASSWORD",
   "OBSIDIAN_VAULT_PATH",
   "OBSIDIAN_MYSQL_HOST",
   "OBSIDIAN_MYSQL_PORT",
@@ -11,3 +10,6 @@ env_vars = [
   "OBSIDIAN_MYSQL_DATABASE",
 ]
 startup_timeout_sec = 30.0
+
+# The password is read from Windows Credential Manager when the variable is
+# absent, so it does not need to appear in this file.

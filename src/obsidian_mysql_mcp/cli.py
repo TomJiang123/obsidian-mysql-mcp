@@ -1,9 +1,11 @@
 from __future__ import annotations
 
 import argparse
+import getpass
 import json
 import sys
 
+from . import credentials
 from .config import Config
 from .mcp_server import create_server
 from .service import KnowledgeService
@@ -32,6 +34,8 @@ def main() -> None:
     sub.add_parser("serve")
     scan = sub.add_parser("index")
     scan.add_argument("--full", action="store_true")
+    secret = sub.add_parser("password")
+    secret.add_argument("action", choices=["set", "show", "clear"])
     for name in ("status", "search", "read"):
         command = sub.add_parser(name)
         if name == "search":
@@ -43,6 +47,24 @@ def main() -> None:
     sync = sub.add_parser("sync")
     sync.add_argument("--apply", action="store_true")
     args = parser.parse_args()
+    if args.command == "password":
+        sys.stdout.reconfigure(encoding="utf-8")
+        if args.action == "set":
+            if not credentials.available():
+                raise SystemExit("Credential Manager is only available on Windows")
+            first = getpass.getpass("MySQL password: ")
+            second = getpass.getpass("Repeat password: ")
+            if first != second:
+                raise SystemExit("passwords do not match")
+            credentials.write_password(first)
+            print("Stored in Windows Credential Manager.")
+        elif args.action == "show":
+            stored = credentials.read_password()
+            print("configured" if stored else "not configured")
+        else:
+            removed = credentials.delete_password()
+            print("removed" if removed else "nothing stored")
+        return
     config = _config(args)
     service = KnowledgeService.from_config(config)
     if args.command == "serve":

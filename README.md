@@ -18,8 +18,9 @@ notes under `wiki/`, `raw/`, and `我/` remain Obsidian-owned.
 - A MySQL 8 server and an account allowed to create the configured database
 - An Obsidian vault containing Markdown files
 
-The MySQL password is read only from `OBSIDIAN_MYSQL_PASSWORD`. It is not written
-to `config.local.toml` or committed to Git.
+The MySQL password is never written to `config.local.toml` or committed to Git.
+On Windows it is stored in Credential Manager; the `OBSIDIAN_MYSQL_PASSWORD`
+environment variable remains as an explicit override.
 
 ## Install
 
@@ -38,15 +39,28 @@ $env:PYTHONPATH = "src"
 python -m obsidian_mysql_mcp.gui
 ```
 
-Enter the MySQL password in the GUI. It stays in the current process. The GUI
-can test the connection, save non-secret settings, scan the vault, and show
-status.
+Store the password once, then the GUI and every MCP client can read it without
+an exported variable:
+
+```powershell
+$env:PYTHONPATH = "src"
+python -m obsidian_mysql_mcp password set
+python -m obsidian_mysql_mcp password show
+```
+
+`password set` prompts twice and writes to Windows Credential Manager under
+`obsidian-mysql-mcp:mysql-password`. `password clear` removes it, and a stored
+password can be inspected through Credential Manager itself. Password lookup is
+skipped when `OBSIDIAN_MYSQL_PASSWORD` is already set, and can be disabled per
+config with `[mysql] credential_target = false`.
+
+The GUI can test the connection, save non-secret settings, scan the vault, and
+show status.
 
 ## Index
 
 ```powershell
 $env:PYTHONPATH = "src"
-$env:OBSIDIAN_MYSQL_PASSWORD = "<your password>"
 python -m obsidian_mysql_mcp index --full
 python -m obsidian_mysql_mcp status
 python -m obsidian_mysql_mcp search "matrix"
@@ -58,7 +72,6 @@ Start the stdio server:
 
 ```powershell
 $env:PYTHONPATH = "src"
-$env:OBSIDIAN_MYSQL_PASSWORD = "<your password>"
 python -m obsidian_mysql_mcp.mcp_server
 ```
 
@@ -75,10 +88,11 @@ Exposed tools:
 
 Client examples are in [docs/codex-config.example.toml](docs/codex-config.example.toml)
 and [docs/dsh-cordis.example.yml](docs/dsh-cordis.example.yml). Keep the real
-password in the private client profile or environment, never in source control.
-For Codex, add the password to the environment that launches the MCP process.
-For DSH, export `OBSIDIAN_MYSQL_PASSWORD` before starting DSH, or store it in a
-private DSH profile outside this repository.
+password out of client profiles and source control. On Windows, store it in
+Credential Manager with `password set`; the child process inherits the same
+Windows account and resolves the credential itself. Export
+`OBSIDIAN_MYSQL_PASSWORD` only for clients running under another account or on
+a non-Windows host.
 
 The append tool accepts vault-relative names but always stores the result under
 `inbox/`. Path traversal is rejected.
@@ -89,7 +103,6 @@ C-stage sync lives behind an explicit CLI command:
 
 ```powershell
 $env:PYTHONPATH = "src"
-$env:OBSIDIAN_MYSQL_PASSWORD = "<your password>"
 python -m obsidian_mysql_mcp sync
 python -m obsidian_mysql_mcp sync --apply
 ```

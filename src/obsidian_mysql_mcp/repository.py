@@ -440,8 +440,9 @@ class MySQLRepository(DocumentRepository):
     def ensure_database(self):
         if not self.connection_options["password"]:
             raise ValueError(
-                "MySQL password is empty; set OBSIDIAN_MYSQL_PASSWORD "
-                "or enter it in the GUI"
+                "MySQL password is empty; run "
+                "`python -m obsidian_mysql_mcp password set` or set "
+                "OBSIDIAN_MYSQL_PASSWORD"
             )
         if not self.connection_options["database"].replace("_", "").isalnum():
             raise ValueError("database name may only contain letters, digits and underscores")

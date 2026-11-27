@@ -5,7 +5,9 @@ user = "root"
 database = "obsidian_mysql_mcp"
 
 # The password is intentionally not stored here.
-# Set OBSIDIAN_MYSQL_PASSWORD or enter it in the GUI.
+# Store it with `python -m obsidian_mysql_mcp password set` on Windows.
+# OBSIDIAN_MYSQL_PASSWORD still works as an explicit override.
+# Set credential_target = false to skip Credential Manager lookups.
 
 [obsidian]
 vault_path = "C:\\Toms_computer\\obsidian"
