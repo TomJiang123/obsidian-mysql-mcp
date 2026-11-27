@@ -63,3 +63,7 @@ def main() -> None:
         _run_http(server, config.mcp_host, config.mcp_port)
     else:
         server.run("stdio")
+
+
+if __name__ == "__main__":
+    main()
