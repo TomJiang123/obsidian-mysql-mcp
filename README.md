@@ -1,5 +1,9 @@
 # obsidian-mysql-mcp
 
+[![tests](https://github.com/TomJiang123/obsidian-mysql-mcp/actions/workflows/tests.yml/badge.svg)](https://github.com/TomJiang123/obsidian-mysql-mcp/actions/workflows/tests.yml)
+[![Python](https://img.shields.io/badge/python-3.10%2B-blue)](https://www.python.org/)
+[![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
+
 Obsidian remains the editable source of Markdown. MySQL stores a searchable
 index, document revisions, sync changes, and write audit records. Codex and
 DSH connect to the same stdio MCP server.
@@ -20,7 +24,8 @@ to `config.local.toml` or committed to Git.
 ## Install
 
 ```powershell
-cd C:\Toms_computer\codex\obsidian-mysql-mcp
+git clone https://github.com/TomJiang123/obsidian-mysql-mcp.git
+cd obsidian-mysql-mcp
 python -m pip install -e ".[dev]"
 ```
 
